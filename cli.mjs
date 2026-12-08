@@ -4,8 +4,7 @@
 // transcription (CPU) and the LLM analysis configured in .env.
 // Batch modes: --list (e.g. Instagram's saved_posts.json) and --x-bookmarks (X API).
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, writeFile, copyFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -14,17 +13,17 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const envFile = join(ROOT, '.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
-const { IG_URL, downloadPost, decodeAudio16k, hasVideoStream, extractFrame } = await import('./lib/media.mjs');
-const { aiConfig, analyze, analyzePost, explain, setAiLogger } = await import('./lib/ai.mjs');
-const { transcribe, WHISPER_MODELS, LANGUAGES } = await import('./lib/transcribe.mjs');
+const { setAiLogger } = await import('./lib/ai.mjs');
+const { WHISPER_MODELS, LANGUAGES } = await import('./lib/transcribe.mjs');
+const { createProcessor } = await import('./lib/process.mjs');
 
-const HELP = `Uso: instranscription <enlace-del-reel | archivo> [opciones]
+const HELP = `Uso: instranscription <enlace de Instagram o de X | archivo> [opciones]
      instranscription --list <saved_posts.json | lista.txt> [opciones]
      instranscription --x-login
      instranscription --x-bookmarks [opciones]
 
-Descarga un reel de Instagram (o lee un vídeo/audio local), lo transcribe con
-Whisper y lo analiza con IA. Escribe un JSON con toda la información.
+Descarga un reel o carrusel de Instagram, un post de X (público, sin sesión) o lee un
+vídeo/audio local, lo transcribe con Whisper y lo analiza con IA. Escribe un JSON con toda la información.
 
 Opciones:
   -o, --output <ruta>      Un reel: guarda el JSON en el archivo (por defecto, salida estándar)
@@ -117,338 +116,14 @@ const t0 = Date.now();
 let prefix = '';
 const log = (msg) => { if (!opt.quiet) process.stderr.write(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${prefix}${msg}\n`); };
 setAiLogger(log);
-const fmt = (t) => `${Math.floor(t / 60)}m${String(Math.floor(t % 60)).padStart(2, '0')}s`;
 // Inside Docker the wrapper mounts the caller's directory at /out and passes its real
 // path, so messages and the JSON show paths that make sense on the host.
 const HOST_CWD = process.env.INSTRANSCRIPTION_HOST_CWD;
 const shown = (p) => (HOST_CWD && (p === '/out' || p.startsWith('/out/')) ? HOST_CWD + p.slice(4) : p);
-const language = LANGUAGES[opt.lang]?.name || 'el mismo idioma del contenido';
-const wantAi = () => !opt['no-ai'];
-
-// ---- shared steps --------------------------------------------------------------
-
-async function transcribeFile(mediaPath, audioLang = opt.lang) {
-  log('Decodificando audio…');
-  const audio = await decodeAudio16k(mediaPath);
-  const duration = Math.round((audio.length / 16000) * 10) / 10;
-  // Progress events fire for cached files too; only big totals mean a real download.
-  let lastPct = -25;
-  log(`Transcribiendo con Whisper ${opt.whisper} (la primera vez descarga el modelo)…`);
-  const segments = await transcribe(audio, {
-    model: opt.whisper,
-    language: audioLang,
-    onDownload: (l, t) => {
-      const pct = Math.floor((l / t) * 100);
-      if (t > 20e6 && pct >= lastPct + 25) { lastPct = pct; log(`Modelo de voz: ${pct}% de ${(t / 1e6).toFixed(0)} MB`); }
-    },
-  });
-  log(`Transcrito: ${duration}s de audio, ${segments.length} segmentos.`);
-  return { segments, duration };
-}
-
-// `vids`: [{ index, duration, segments }]. One video keeps the old flat shape; several
-// add `videos` and tag each segment with its video number (times local to that video).
-function transcriptionBlock(vids, audioLang = opt.lang) {
-  const all = vids.flatMap((v) => v.segments);
-  return {
-    engine: 'whisper (transformers.js, Node)',
-    model: WHISPER_MODELS[opt.whisper],
-    language: audioLang === 'auto' ? 'auto' : LANGUAGES[audioLang].whisper,
-    text: all.map((s) => s.text).join(' ').replace(/\s+/g, ' ').trim(),
-    segments: vids.length === 1 ? vids[0].segments : vids.flatMap((v) => v.segments.map((s) => ({ ...s, video: v.index }))),
-    ...(vids.length > 1 ? {
-      videos: vids.map((v) => ({ index: v.index, duration: v.duration, text: v.segments.map((s) => s.text).join(' ').replace(/\s+/g, ' ').trim() })),
-    } : {}),
-  };
-}
-
-// Runs an analysis function, then (with --explain) the per-concept expansions.
-// `context` is what explain() gets as source material.
-async function runAnalysis(fn, context, errors) {
-  if (!aiConfig().configured) {
-    errors.push({ stage: 'analysis', message: 'IA no configurada (AI_API_KEY en .env).' });
-    return null;
-  }
-  try {
-    log(`Analizando con IA (${aiConfig().model})…`);
-    const a = await fn();
-    const analysis = { ...a, concepts: a.concepts.map((c) => ({ ...c, details: null })) };
-    log(`Análisis listo con ${a.model}: ${a.key_moments.length} momentos, ${a.concepts.length} conceptos${a.images ? `, ${a.images.length} imágenes` : ''}.`);
-    if (opt.explain) {
-      for (const c of analysis.concepts) {
-        log(`Ampliando "${c.term}"…`);
-        try {
-          c.details = (await explain(c.term, { explanation: c.explanation, segments: context, language })).text;
-        } catch (err) {
-          errors.push({ stage: 'explain', term: c.term, message: err.message });
-        }
-      }
-    }
-    return analysis;
-  } catch (err) {
-    errors.push({ stage: 'analysis', message: err.message });
-    log(`El análisis con IA falló: ${err.message}`);
-    return null;
-  }
-}
-
-// Extracts one still per key moment from the video it belongs to.
-async function saveFrames(vids, analysis, framesDir, errors) {
-  if (!framesDir || !analysis?.key_moments.length || !vids.length) return;
-  const dir = resolve(framesDir);
-  await mkdir(dir, { recursive: true });
-  log(`Guardando ${analysis.key_moments.length} fotogramas en ${shown(dir)}…`);
-  const multi = vids.length > 1;
-  for (const [i, m] of analysis.key_moments.entries()) {
-    const v = vids.find((x) => x.index === (m.video || 1)) || vids[0];
-    const file = join(dir, `momento-${String(i + 1).padStart(2, '0')}${multi ? `-v${v.index}` : ''}-${fmt(m.time)}.jpg`);
-    try {
-      if (!(await hasVideoStream(v.path))) throw new Error('El archivo no tiene vídeo.');
-      // Half a second in avoids black transition frames at cut points.
-      await extractFrame(v.path, Math.min(m.time + 0.5, Math.max(0, (v.duration || m.time + 1) - 0.1)), file);
-      m.frame = shown(file);
-    } catch (err) {
-      errors.push({ stage: 'frames', time: m.time, ...(multi ? { video: v.index } : {}), message: err.message });
-    }
-  }
-}
-
-// Shared by reels, carousels and X posts: transcribes every video, then analyzes the
-// speech (all videos on one timeline, plus any images) or, with no speech, the post text
-// and images. Key moments and concepts get their time (and video number) back.
-//   videos: [{ index, path, preview?: () => data URL }]   images: data URLs
-//   strict: a single video whose audio can't be read fails the whole item (old behaviour).
-async function analyzeMedia({ videos, images, audioLang, meta, author, links = [], strict, errors }) {
-  const vids = [];
-  for (const v of videos) {
-    if (videos.length > 1) log(`Vídeo ${v.index} de ${videos.length}:`);
-    let r = { segments: [], duration: null };
-    try {
-      r = await transcribeFile(v.path, audioLang);
-    } catch (err) {
-      if (strict && videos.length === 1) throw err;
-      errors.push({ stage: 'transcription', ...(videos.length > 1 ? { video: v.index } : {}), message: err.message });
-    }
-    vids.push({ ...v, ...r });
-    // No speech (music, silent clip): let the AI at least see the video, through its
-    // poster image (X) or a frame from its first seconds.
-    if (!r.segments.length) {
-      try {
-        if (v.preview) {
-          images.push(await v.preview());
-        } else if (await hasVideoStream(v.path)) {
-          const still = `${v.path}.still.jpg`;
-          await extractFrame(v.path, Math.min(1, Math.max(0, (r.duration || 2) / 2)), still);
-          images.push(`data:image/jpeg;base64,${(await readFile(still)).toString('base64')}`);
-        }
-      } catch {}
-    }
-  }
-  const spoken = vids.filter((v) => v.segments.length);
-  if (vids.length && !spoken.length) errors.push({ stage: 'transcription', message: 'No se ha detectado voz en el audio.' });
-
-  // One timeline for the AI: each video starts after the previous one ends.
-  const offsets = new Map();
-  const merged = [];
-  let offset = 0;
-  for (const v of spoken) {
-    offsets.set(v.index, offset);
-    v.segments.forEach((s, k) => merged.push({
-      start: s.start + offset,
-      end: s.end + offset,
-      text: k === 0 && vids.length > 1 ? `(vídeo ${v.index}) ${s.text}` : s.text,
-    }));
-    offset += (v.duration || v.segments.at(-1).end) + 1;
-  }
-  const toLocal = (t) => {
-    if (vids.length < 2) return { time: t };
-    let best = spoken[0];
-    for (const v of spoken) if (offsets.get(v.index) <= t) best = v;
-    return { video: best.index, time: Math.round((t - offsets.get(best.index)) * 10) / 10 };
-  };
-
-  let analysis = null;
-  if (wantAi()) {
-    if (merged.length) {
-      analysis = await runAnalysis(
-        () => analyze(merged, { meta: { uploader: author ?? meta.uploader, description: meta.description, videos: vids.length }, language, images }),
-        merged, errors,
-      );
-      if (analysis) {
-        analysis.key_moments = analysis.key_moments.map((m) => ({ ...m, ...toLocal(m.time) }));
-        analysis.concepts = analysis.concepts.map((c) => ({ ...c, ...toLocal(c.time) }));
-      }
-    } else if (meta.description || images.length) {
-      const context = [{ start: 0, text: meta.description || '(solo imágenes)' }];
-      analysis = await runAnalysis(
-        () => analyzePost(meta.description, { author: author ?? meta.uploader, images, links, language }),
-        context, errors,
-      );
-    }
-  }
-  return { vids, analysis };
-}
-
-// ---- one reel, carousel or media file ------------------------------------------
-
-// Throws only when there is nothing to report (bad input, failed download or decoding).
-async function processOne(source, { framesDir, keepVideo } = {}) {
-  const isUrl = /^https?:\/\//i.test(source);
-  const errors = [];
-  let work;
-  try {
-    let meta = {}, items;
-    if (isUrl) {
-      if (!IG_URL.test(source)) throw Object.assign(new Error('URL no válida. Usa un enlace de reel o post de instagram.com.'), { usage: true });
-      work = await mkdtemp(join(tmpdir(), 'instranscription-'));
-      log('Descargando la publicación…');
-      ({ items, meta } = await downloadPost(source, work));
-      const nv = items.filter((i) => i.type === 'video').length, np = items.length - nv;
-      if (items.length > 1) log(`Carrusel: ${nv} vídeo(s) y ${np} foto(s).`);
-      const firstVideo = items.find((i) => i.type === 'video');
-      if (keepVideo && firstVideo) {
-        await copyFile(firstVideo.path, resolve(keepVideo));
-        log(`Vídeo guardado en ${shown(resolve(keepVideo))}`);
-      }
-    } else {
-      const path = resolve(source);
-      if (!existsSync(path)) throw Object.assign(new Error(`No existe el archivo: ${source}`), { usage: true });
-      items = [{ type: 'video', path }];
-    }
-
-    const dir = framesDir && resolve(framesDir);
-    const images = [];
-    const media = [];
-    const videos = [];
-    for (const [i, it] of items.entries()) {
-      const entry = { type: it.type, file: null };
-      media.push(entry);
-      if (it.type === 'video') {
-        videos.push({ index: videos.length + 1, path: it.path });
-      } else {
-        const buf = await readFile(it.path);
-        images.push(`data:image/jpeg;base64,${buf.toString('base64')}`);
-        if (dir) {
-          await mkdir(dir, { recursive: true });
-          const kept = join(dir, `imagen-${String(i + 1).padStart(2, '0')}.jpg`);
-          await copyFile(it.path, kept);
-          entry.file = shown(kept);
-        }
-      }
-    }
-
-    const { vids, analysis } = await analyzeMedia({ videos, images, audioLang: opt.lang, meta, strict: true, errors });
-    await saveFrames(vids, analysis, framesDir, errors);
-    const total = vids.reduce((a, v) => a + (v.duration || 0), 0);
-
-    // Same structure as the web app's "JSON completo" (+ media for carousels).
-    return {
-      schema_version: 1,
-      generated_at: new Date().toISOString(),
-      source: {
-        type: isUrl ? 'instagram' : 'file',
-        url: isUrl ? meta.url || source : null,
-        id: meta.id || null,
-        file_name: isUrl ? null : basename(items[0].path),
-        uploader: meta.uploader || null,
-        title: meta.title || null,
-        description: meta.description || null,
-        upload_date: meta.upload_date || null,
-        duration: vids.length ? Math.round(total * 10) / 10 : null,
-        ...(items.length > 1 ? { media } : {}),
-      },
-      transcription: vids.length ? transcriptionBlock(vids) : null,
-      analysis,
-      errors,
-    };
-  } finally {
-    if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
-  }
-}
-
-// ---- one X post (from the bookmarks API) ---------------------------------------
-
-async function processPost(post, { framesDir } = {}) {
-  const { downloadMedia } = await import('./lib/x.mjs');
-  const errors = [];
-  const work = await mkdtemp(join(tmpdir(), 'instranscription-x-'));
-  try {
-    const dir = framesDir && resolve(framesDir);
-    if (dir && post.media.length) await mkdir(dir, { recursive: true });
-    const images = []; // data: URLs for the AI
-    const media = [];
-    const videos = [];
-    const asImage = async (url, file) => `data:image/jpeg;base64,${(await downloadMedia({ type: 'photo', url }, file)).toString('base64')}`;
-
-    for (const [i, m] of post.media.entries()) {
-      const entry = { type: m.type, url: m.url, alt: m.alt, file: null };
-      media.push(entry);
-      try {
-        const tooLong = m.type === 'video' && m.duration > maxMinutes * 60;
-        if (tooLong) {
-          errors.push({ stage: 'transcription', index: i + 1, message: `Vídeo de ${Math.round(m.duration / 60)} min: no se transcribe (límite --max-minutes ${maxMinutes}).` });
-          log(`Vídeo de ${Math.round(m.duration / 60)} min: se analiza sin transcribir.`);
-        }
-        if (m.type === 'video' && m.url && !tooLong) {
-          const n = videos.length + 1;
-          log(`Descargando el vídeo ${n}…`);
-          const path = join(work, `video-${n}.mp4`);
-          await downloadMedia(m, path);
-          videos.push({ index: n, path, ...(m.preview ? { preview: () => asImage(m.preview, join(work, `preview-${n}.jpg`)) } : {}) });
-        } else {
-          // Photos, GIFs and too-long videos: the AI looks at the image (a video's poster frame).
-          const url = m.type === 'photo' ? m.url : m.preview;
-          if (!url) continue;
-          const file = join(work, `imagen-${i + 1}.jpg`);
-          images.push(await asImage(url, file));
-          if (dir) {
-            const kept = join(dir, `imagen-${String(i + 1).padStart(2, '0')}.jpg`);
-            await copyFile(file, kept);
-            entry.file = shown(kept);
-          }
-        }
-      } catch (err) {
-        errors.push({ stage: 'media', index: i + 1, message: err.message });
-      }
-    }
-    if (images.length) log(`${images.length} imagen(es) descargada(s).`);
-
-    const audioLang = langGiven ? opt.lang : LANGUAGES[post.lang] ? post.lang : 'auto';
-    const author = post.author.username ? `@${post.author.username}${post.author.name ? ` (${post.author.name})` : ''}` : '';
-    const { vids, analysis } = await analyzeMedia({
-      videos, images, audioLang, author, links: post.links, errors,
-      meta: { description: post.text },
-    });
-    await saveFrames(vids, analysis, dir, errors);
-    const spoken = vids.filter((v) => v.segments.length);
-    const total = vids.reduce((a, v) => a + (v.duration || 0), 0);
-
-    return {
-      schema_version: 1,
-      generated_at: new Date().toISOString(),
-      source: {
-        type: 'x',
-        url: post.url,
-        id: post.id,
-        file_name: null,
-        uploader: post.author.username ? `@${post.author.username}` : null,
-        author_name: post.author.name,
-        title: null,
-        description: post.text,
-        upload_date: post.created_at,
-        duration: vids.length ? Math.round(total * 10) / 10 : null,
-        lang: post.lang,
-        links: post.links,
-        media,
-      },
-      transcription: spoken.length ? transcriptionBlock(vids, audioLang) : null,
-      analysis: analysis && !analysis.images ? { ...analysis, images: [] } : analysis,
-      errors,
-    };
-  } finally {
-    await rm(work, { recursive: true, force: true }).catch(() => {});
-  }
-}
+const { processOne, processPost } = createProcessor({
+  whisper: opt.whisper, lang: opt.lang, langGiven, ai: !opt['no-ai'], explain: opt.explain,
+  maxMinutes, log, shown,
+});
 
 // ---- batches -------------------------------------------------------------------
 
@@ -570,7 +245,10 @@ try {
   } else if (opt.list) {
     process.exitCode = await runList(opt.list);
   } else {
-    const report = await processOne(input, { framesDir: opt.frames, keepVideo: opt['keep-video'] });
+    const { X_URL, fetchPublicPost } = await import('./lib/x.mjs');
+    const report = X_URL.test(input)
+      ? await processPost(await fetchPublicPost(input), { framesDir: opt.frames })
+      : await processOne(input, { framesDir: opt.frames, keepVideo: opt['keep-video'] });
     if (opt.output) {
       await writeFile(resolve(opt.output), toJson(report));
       log(`JSON guardado en ${shown(resolve(opt.output))}`);

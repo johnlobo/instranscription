@@ -5,9 +5,16 @@ yt-dlp, lo transcribe con Whisper y genera con IA un resumen, momentos clave y c
 
 Incluye:
 
-- **Web** (`server.mjs`): pega un enlace y obtén transcripción, resumen e imágenes.
-- **CLI** (`cli.mjs`): un enlace o un archivo local a JSON, o por lotes (exportación de
+- **Web** (`server.mjs`): pega un enlace (reel, carrusel de Instagram o post público de X)
+  o sube un vídeo/audio. El servidor lo procesa todo en una cola de trabajos y la página
+  muestra los vídeos, el resumen, los momentos clave con sus fotogramas, los conceptos y la
+  transcripción.
+- **CLI** (`cli.mjs`): lo mismo a JSON desde la terminal, y por lotes (exportación de
   guardados de Instagram con `--list`, guardados de X con `--x-bookmarks`).
+
+Los dos usan el mismo motor (`lib/process.mjs`). Los posts sueltos de X se leen sin
+cuenta, como los tweets incrustados en otras webs; solo los textos de más de 280
+caracteres se completan con la API de X si hay sesión (`--x-login`).
 
 ## Requisitos
 
