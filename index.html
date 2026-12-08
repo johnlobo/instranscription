@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Instranscription — Transcribe reels de Instagram</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <header>
+        <h1>Instranscription</h1>
+        <p class="sub">Transcribe reels de Instagram, resúmelos, salta a sus momentos clave y entiende lo que mencionan.</p>
+      </header>
+
+      <section class="card">
+        <form id="url-form" autocomplete="off">
+          <label for="url">Enlace del reel</label>
+          <div class="row">
+            <input id="url" type="url" placeholder="https://www.instagram.com/reel/…" required />
+            <button type="submit" id="go">Transcribir</button>
+          </div>
+        </form>
+
+        <div class="or"><span>o</span></div>
+
+        <label class="drop" id="drop">
+          <input id="file" type="file" accept="audio/*,video/*" hidden />
+          <span>Arrastra un vídeo o audio aquí, o <u>elige un archivo</u></span>
+        </label>
+
+        <div class="opts">
+          <label>Modelo de voz
+            <select id="model">
+              <option value="onnx-community/whisper-tiny">Tiny (rápido, ~40 MB)</option>
+              <option value="onnx-community/whisper-base" selected>Base (equilibrado, ~80 MB)</option>
+              <option value="onnx-community/whisper-small">Small (preciso, ~250 MB)</option>
+            </select>
+          </label>
+          <label>Idioma
+            <select id="lang">
+              <option value="">Detectar</option>
+              <option value="spanish" selected>Español</option>
+              <option value="english">Inglés</option>
+              <option value="portuguese">Portugués</option>
+              <option value="french">Francés</option>
+              <option value="italian">Italiano</option>
+              <option value="german">Alemán</option>
+            </select>
+          </label>
+          <label class="check"><input id="ai" type="checkbox" checked /> Analizar con IA</label>
+        </div>
+        <p id="ai-off" class="hint" hidden>Resumen, momentos clave y conceptos desactivados: falta la clave en <code>app/.env</code> (<code>AI_API_KEY</code>). Reinicia el servidor tras ponerla.</p>
+      </section>
+
+      <section id="status" class="status" hidden>
+        <div class="msg" id="msg"></div>
+        <button type="button" id="retry-ai" class="ghost small" hidden>Reintentar análisis</button>
+        <div class="bar"><div id="bar"></div></div>
+      </section>
+
+      <section id="result" hidden>
+        <div class="card media-card">
+          <video id="player" controls playsinline hidden></video>
+          <audio id="aplayer" controls hidden></audio>
+        </div>
+
+        <nav class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="summary" class="tab" hidden>Resumen</button>
+          <button type="button" role="tab" data-tab="moments" class="tab" hidden>Momentos clave</button>
+          <button type="button" role="tab" data-tab="concepts" class="tab" hidden>Conceptos</button>
+          <button type="button" role="tab" data-tab="transcript" class="tab">Transcripción</button>
+        </nav>
+
+        <div class="card panel" data-panel="summary" hidden>
+          <p id="summary" class="summary"></p>
+          <ul id="points" class="points"></ul>
+        </div>
+
+        <div class="card panel" data-panel="moments" hidden>
+          <div id="moments" class="moments"></div>
+        </div>
+
+        <div class="card panel" data-panel="concepts" hidden>
+          <div id="concepts" class="concepts"></div>
+        </div>
+
+        <div class="card panel" data-panel="transcript" hidden>
+          <div class="result-head">
+            <label class="check"><input id="ts" type="checkbox" checked /> Marcas de tiempo</label>
+            <div class="actions">
+              <button type="button" id="copy" class="ghost">Copiar</button>
+              <button type="button" id="dl-txt" class="ghost">.txt</button>
+              <button type="button" id="dl-srt" class="ghost">.srt</button>
+              <button type="button" id="dl-md" class="ghost" hidden>Informe .md</button>
+              <button type="button" id="dl-json" class="ghost">.json completo</button>
+            </div>
+          </div>
+          <div id="segments" class="segments"></div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

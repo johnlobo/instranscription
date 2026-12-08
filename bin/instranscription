@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Runs the Instranscription CLI inside Docker as if it were installed locally.
+# Relative paths (-o, --frames, local files) refer to the current directory.
+#
+# Installed by deploy.sh as ~/.local/bin/instranscription, or by hand:
+#   ln -s ~/z80/workspace/instranscription/bin/instranscription ~/.local/bin/instranscription
+#
+# Config: .env next to this bin/ folder (override with INSTRANSCRIPTION_ENV=/path/.env)
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+ENV_FILE="${INSTRANSCRIPTION_ENV:-$HERE/.env}"
+IMAGE="${INSTRANSCRIPTION_IMAGE:-instranscription}"
+
+# stdin stays closed unless it is a terminal: only --x-login reads from it, and a closed
+# stdin lets the command run inside `while read url; ...` loops and piped scripts.
+args=(--rm
+  --user "$(id -u):$(id -g)"
+  -v instranscription-cache:/cache
+  -v "$PWD:/out"
+  -e "INSTRANSCRIPTION_HOST_CWD=$PWD"
+  -w /out)
+[[ -f "$ENV_FILE" ]] && args+=(--env-file "$ENV_FILE")
+# Pass a cookies file for Instagram if configured on the host (see .env.example).
+if [[ -n "${INSTRANSCRIPTION_COOKIES:-}" ]]; then
+  args+=(-v "$INSTRANSCRIPTION_COOKIES:/run/cookies.txt:ro" -e "YTDLP_ARGS=--cookies /run/cookies.txt")
+fi
+# Only allocate a TTY when attached to one, so output can be piped or redirected.
+if [[ -t 0 ]]; then
+  args+=(-i)
+  [[ -t 1 ]] && args+=(-t)
+  exec docker run "${args[@]}" "$IMAGE" "$@"
+fi
+exec docker run "${args[@]}" "$IMAGE" "$@" </dev/null

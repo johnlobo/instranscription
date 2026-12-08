@@ -1,0 +1,16 @@
+{
+  "name": "instranscription",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "transcribe": "node cli.mjs"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^3.7.1"
+  },
+  "bin": {
+    "instranscription": "cli.mjs"
+  }
+}
