@@ -1,0 +1,5 @@
+# Añadir a ~/docker/caddy/Caddyfile en vps1
+instranscription.vps1.digitalpartners.es {
+	import authelia
+	reverse_proxy instranscription:3000
+}

@@ -1,0 +1,14 @@
+#!/bin/sh
+# vps1: ~/docker/instranscription/post-deploy. deploy-app lo ejecuta tras actualizar la web.
+# Pone el código de CloudCLI (/config/workspace/instranscription, un clon de git) en la
+# última release y reinstala dependencias si cambiaron. Falla si alguien editó el código allí.
+set -e
+W=/home/ubuntu/z80/workspace/instranscription
+lock() { sha256sum "$W/package-lock.json" | cut -d' ' -f1; }
+before=$(lock)
+git -C "$W" fetch -q --tags --force origin
+tag=$(git -C "$W" tag --sort=-v:refname | head -1)
+git -C "$W" -c advice.detachedHead=false checkout -q "$tag"
+[ "$before" = "$(lock)" ] || docker exec -u abc -w /config/workspace/instranscription z80-dev npm ci --omit=dev --no-audit --no-fund
+ln -sf "$W/bin/instranscription" /home/ubuntu/.local/bin/instranscription
+echo "CLI de CloudCLI en $tag"

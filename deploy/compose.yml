@@ -1,0 +1,27 @@
+# Web de Instranscription en vps1: ~/docker/instranscription/compose.yml
+# Desplegada por GitHub Actions (release.yml) a través de deploy-app: compose pull + up -d.
+# Usa :latest a propósito: la versión la decide el pipeline.
+services:
+  instranscription:
+    image: ghcr.io/johnlobo/instranscription:latest
+    container_name: instranscription
+    restart: unless-stopped
+    entrypoint: ["node", "/app/server.mjs"]
+    # Misma configuración (clave de la IA, modelos) que el CLI de CloudCLI.
+    env_file: /home/ubuntu/z80/workspace/instranscription/.env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+    volumes:
+      - instranscription-cache:/cache   # modelos de Whisper, compartidos con el CLI
+    networks: [proxy]
+    mem_limit: 3g
+    pids_limit: 200
+
+volumes:
+  instranscription-cache:
+    external: true
+
+networks:
+  proxy:
+    external: true

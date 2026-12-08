@@ -36,4 +36,16 @@ docker run --rm --env-file .env -v instranscription-cache:/cache -v "$PWD:/out" 
 ## Despliegue
 
 Cada release publicada en GitHub construye la imagen `ghcr.io/johnlobo/instranscription`
-y la despliega en el servidor (`.github/workflows/release.yml`): actualiza la web y el CLI.
+(`.github/workflows/release.yml`) y la despliega en el servidor por SSH, con una clave cuyo
+único permiso es ejecutar `deploy-app instranscription`. Eso actualiza a la vez:
+
+- la web, contenedor `instranscription` (`deploy/compose.yml`), tras Caddy + Authelia
+  (`deploy/Caddyfile.snippet`);
+- el CLI: la imagen `:latest` que usa `bin/instranscription` y el clon de git que usa
+  CloudCLI, puesto en la última release por `deploy/post-deploy`.
+
+Para publicar una versión:
+
+```bash
+gh release create v1.2.0 --generate-notes
+```

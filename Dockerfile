@@ -3,6 +3,7 @@
 #   docker run --rm --env-file .env -v instranscription-cache:/cache -v "$PWD:/out" \
 #     instranscription "https://www.instagram.com/reel/…" -o /out/reel.json
 FROM node:24-bookworm-slim
+LABEL org.opencontainers.image.source=https://github.com/johnlobo/instranscription
 
 # ffmpeg decodes audio and grabs frames; yt-dlp (Python) downloads reels.
 # yt-dlp lives in its own venv so it can be upgraded without rebuilding:
