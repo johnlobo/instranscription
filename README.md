@@ -1,7 +1,7 @@
 # Instranscription
 
 Transcribe y analiza reels de Instagram y posts de X (Twitter): descarga el vídeo con
-yt-dlp, lo transcribe con Whisper y genera con IA un resumen, momentos clave y conceptos.
+yt-dlp, lo transcribe (TinyASR o Whisper) y genera con IA un resumen, momentos clave y conceptos.
 
 Incluye:
 
@@ -21,6 +21,16 @@ caracteres se completan con la API de X si hay sesión (`--x-login`).
 - Node.js 24, ffmpeg y yt-dlp (o Docker, que ya los incluye).
 - Una clave de una API compatible con OpenAI para el análisis (por defecto Gemini).
   Copia `.env.example` como `.env` y rellena `AI_API_KEY`.
+
+## Transcripción
+
+- **TinyASR**, si `TINYASR_URL` apunta a un servicio con la API de OpenAI
+  (`POST /v1/audio/transcriptions`, `verbose_json`). Va aparte porque
+  [TinyASR](https://github.com/dkaraush/tinyasr) es GPL-3.0; esta imagen no lo incluye.
+- **Whisper** (transformers.js), dentro de la aplicación, si no hay `TINYASR_URL`, si el
+  servicio falla o si no tiene el idioma del audio.
+
+El JSON dice cuál se usó en `transcription.engine`.
 
 ## Uso local
 

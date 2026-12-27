@@ -367,6 +367,7 @@ api('/api/status')
     els.ai.checked = !!s.ai;
     els.aiOff.hidden = !!s.ai;
     if (s.whisper) els.model.value = s.whisper;
+    if (s.asr === 'tinyasr') $('model-label').textContent = 'Whisper de reserva (si falla TinyASR)';
   })
   .catch(() => {});
 // A reload (or a shared link) continues with the job in the address.

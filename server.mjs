@@ -1,7 +1,7 @@
 // Instranscription web server. The page sends a link (Instagram reel/carousel, X post) or a
 // media file; the server does all the work with the same engine as the CLI (lib/process.mjs)
 // and the page polls for progress and shows the report.
-//   GET  /api/status                 -> { ai, model, whisper }
+//   GET  /api/status                 -> { ai, model, whisper, asr }
 //   POST /api/jobs                   -> { id }   JSON { url, lang, whisper, ai }, or the raw
 //                                       file as body (?lang=&whisper=&ai=, X-File-Name header)
 //   GET  /api/jobs/:id               -> { status, position, log, result, error }
@@ -24,6 +24,7 @@ const { IG_URL } = await import('./lib/media.mjs');
 const { X_URL, fetchPublicPost } = await import('./lib/x.mjs');
 const { aiConfig, explain, setAiLogger } = await import('./lib/ai.mjs');
 const { WHISPER_MODELS, LANGUAGES } = await import('./lib/transcribe.mjs');
+const { tinyasrUrl } = await import('./lib/tinyasr.mjs');
 const { createProcessor } = await import('./lib/process.mjs');
 
 const PORT = Number(process.env.PORT) || 5173;
@@ -251,7 +252,7 @@ const server = createServer(async (req, res) => {
   try {
     if (u.pathname === '/api/status') {
       const cfg = aiConfig();
-      return sendJson(res, 200, { ai: cfg.configured, model: cfg.model, whisper: DEFAULT_WHISPER, queue: queue.length + (running ? 1 : 0) });
+      return sendJson(res, 200, { ai: cfg.configured, model: cfg.model, whisper: DEFAULT_WHISPER, asr: tinyasrUrl() ? 'tinyasr' : 'whisper', queue: queue.length + (running ? 1 : 0) });
     }
     if (u.pathname === '/api/jobs') {
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'Método no permitido' });

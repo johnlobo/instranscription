@@ -41,7 +41,7 @@
               <option value="de">Alemán</option>
             </select>
           </label>
-          <label>Modelo de voz
+          <label><span id="model-label">Modelo de voz</span>
             <select id="model">
               <option value="tiny">Tiny (rápido)</option>
               <option value="base" selected>Base (equilibrado)</option>
@@ -51,7 +51,7 @@
           <label class="check"><input id="ai" type="checkbox" checked /> Analizar con IA</label>
         </div>
         <p id="ai-off" class="hint" hidden>Resumen, momentos clave y conceptos desactivados: falta <code>AI_API_KEY</code> en el <code>.env</code> del servidor.</p>
-        <p class="hint">Automático: en X, el idioma del post; en Instagram, español o inglés según el texto de la publicación.</p>
+        <p class="hint">Automático: en X, el idioma del post; en Instagram y archivos se detecta al escuchar el audio (con Whisper: español o inglés según el texto de la publicación).</p>
       </section>
 
       <section id="status" class="status card" hidden>

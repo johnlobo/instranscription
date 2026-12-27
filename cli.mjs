@@ -23,12 +23,13 @@ const HELP = `Uso: instranscription <enlace de Instagram o de X | archivo> [opci
      instranscription --x-bookmarks [opciones]
 
 Descarga un reel o carrusel de Instagram, un post de X (público, sin sesión) o lee un
-vídeo/audio local, lo transcribe con Whisper y lo analiza con IA. Escribe un JSON con toda la información.
+vídeo/audio local, lo transcribe y lo analiza con IA. Escribe un JSON con toda la información.
 
 Opciones:
   -o, --output <ruta>      Un reel: guarda el JSON en el archivo (por defecto, salida estándar)
                            Por lotes: carpeta de resultados (por defecto: reels, o x-guardados)
-  -w, --whisper <modelo>   Modelo de voz: tiny | base | small (por defecto: base)
+  -w, --whisper <modelo>   Modelo de Whisper: tiny | base | small (por defecto: base);
+                           con TINYASR_URL solo se usa si TinyASR no está disponible
   -l, --lang <idioma>      Idioma del audio: ${Object.keys(LANGUAGES).join(' | ')} | auto (por defecto: es)
       --frames <carpeta>   Guarda una imagen JPG de cada momento clave en la carpeta
                            (por lotes, una subcarpeta por publicación; en X también sus imágenes)
@@ -56,6 +57,7 @@ Guardados de X (Twitter), con la API oficial:
 
 Configuración (.env o variables de entorno):
   AI_BASE_URL, AI_API_KEY, AI_MODEL   Proveedor de IA (ver .env.example)
+  TINYASR_URL                         Servicio TinyASR para transcribir (sin él, Whisper)
   YTDLP_ARGS                          Argumentos extra para yt-dlp, p. ej. "--cookies /ruta/cookies.txt"
   X_CLIENT_ID, X_CLIENT_SECRET        App de console.x.com (el secreto solo si la app es "Web App")
   X_REDIRECT_URI                      Callback registrada en la app (por defecto: http://127.0.0.1:8765/callback)

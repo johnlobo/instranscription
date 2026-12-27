@@ -25,6 +25,10 @@ args=(--rm
 if [[ -n "${INSTRANSCRIPTION_COOKIES:-}" ]]; then
   args+=(-v "$INSTRANSCRIPTION_COOKIES:/run/cookies.txt:ro" -e "YTDLP_ARGS=--cookies /run/cookies.txt")
 fi
+# TINYASR_URL=http://tinyasr:8080 is only reachable from the containers' network.
+if [[ -f "$ENV_FILE" ]] && grep -q '^TINYASR_URL=http://tinyasr' "$ENV_FILE" && docker network inspect proxy >/dev/null 2>&1; then
+  args+=(--network proxy)
+fi
 # Only allocate a TTY when attached to one, so output can be piped or redirected.
 if [[ -t 0 ]]; then
   args+=(-i)
